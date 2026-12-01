@@ -1,0 +1,125 @@
+# Personal Portfolio Management
+
+A local-first, lot-level portfolio tracker for a multi-currency account set. It pulls live spot prices and FX rates from Yahoo Finance, values every open position and every individual buy lot in your preferred currency, and logs each buy/sell decision against the specific lots it consumed.
+
+**[ภาษาไทย](README.th.md)**
+
+![Dashboard](docs/screenshot.png)
+
+---
+
+## What it does
+
+- **Lot-level (specific-identification) accounting** — each BUY stays its own lot forever. Average cost is recomputed only from open lots, so selling a cheap lot correctly moves the average cost *up* instead of hiding the loss.
+- **Expandable holdings** — one row per `Ticker + Broker + Account Type` (toggle: Ticker only). Expanding a row shows every lot with its own live spot, market value and unrealized P&L, so profitable lots are visible even when the overall position is underwater.
+- **Sell from specific lots** — the Sell modal has a lot allocation picker with **FIFO / LIFO / Lowest Cost / Highest Gain** helpers, per-lot projected realized P&L, and validation that allocations never exceed what a lot still holds.
+- **Multi-currency** — a persistent USD/THB/EUR/GBP/JPY/SGD… switcher revalues totals, cost bases and P&L using live Yahoo FX pairs (`USDTHB=X`), with USD triangulation when a direct pair is missing.
+- **Decision support** — KPI cards (value, cost basis, unrealized, realized, today's P&L), allocation donut by asset/account/broker/currency, top gainers/losers, and `±5%` target-price highlights.
+- **Archive instead of delete** — nothing is lost by default. Archived positions, lots and transactions drop out of active totals and can be restored in one click; permanent deletion sits behind a confirmation modal.
+- **CSV backup & bulk import** — one-click export of the whole ledger, and CSV import for onboarding (imported sells are auto-allocated FIFO).
+
+## Tech stack
+
+| Layer | Choice |
+|---|---|
+| App | Next.js 16 (App Router) + TypeScript |
+| UI | Tailwind CSS 4 + shadcn/ui, dark/light mode |
+| Charts | Recharts |
+| Data | SQLite + Prisma ORM (swap `datasource` to PostgreSQL later) |
+| Market data | `yahoo-finance2`, server-side only (no CORS, rate-limit safe) |
+| Data fetching | TanStack Query (polling + invalidation after mutations) |
+| Tests | Vitest |
+
+## Quick start
+
+```bash
+npm install
+npm run db:push     # create prisma/dev.db
+npm run seed        # realistic multi-currency sample portfolio
+npm run dev         # http://localhost:3000
+```
+
+Other scripts:
+
+```bash
+npm test             # portfolio math unit tests (the GOOG scenario)
+npm run lint         # eslint
+npm run build        # production build
+npm run start        # serve the production build
+```
+
+The first page load fetches live quotes from Yahoo Finance; results are cached in memory for **60 seconds** and refreshed by the **Refresh** button or the auto-refresh interval (default 60s, configurable in the settings table).
+
+## How to use it
+
+1. **Currency** — pick your display currency in the top bar. Everything (values, cost basis, P&L) converts immediately; the original buying currency stays visible as a secondary line.
+2. **+ Add Transaction** — ticker search validates against Yahoo Finance and auto-fills name + native currency. Fees are folded into the lot's effective unit cost.
+3. **Expand a holding** — click a row to open its lots. `Sell Lot` opens the Sell modal pre-filled with that lot's remaining quantity.
+4. **General sell** — `+ Add Sell` lists all open lots; use the FIFO/LIFO/Lowest Cost/Highest Gain buttons, then adjust allocations by hand if you want.
+5. **Archive** — from the holdings row (archives the position and its transactions) or the Transactions tab. Archived records live in the **Archived** tab with Restore / Delete.
+6. **CSV** — `Export` downloads every transaction; `Import` accepts the same columns (`type,date,ticker,name,assetClass,broker,account,amount,pricePerUnit,fees,currency,notes,archived`).
+
+### Archive rules (why the warnings exist)
+
+- Archiving a **BUY lot** that still backs active sells is blocked (HTTP 409) — the sold units must be archived with it, otherwise average cost would silently drift.
+- Archiving a **SELL** returns its units to the original lots (it is excluded from allocation math), so the asset's average cost is recalculated. The UI shows this warning before you confirm.
+- Restoring a **position** restores its transactions with it.
+
+## The math
+
+All of it lives in one pure, tested module: [`lib/portfolio-math.ts`](lib/portfolio-math.ts).
+
+```
+Lot effective unit cost = BuyPricePerUnit + BuyFees / OriginalBuyQty
+Remaining qty           = Buy.amount − Σ(active SELL allocations)
+Asset average cost      = Σ(Remaining × EffectiveUnitCost) / Σ(Remaining)   [open lots only]
+Lot realized P&L        = (SellPrice − LotEffectiveUnitCost) × AllocatedQty − ProRataSellFees
+```
+
+Worked example — the required unit test in [`lib/portfolio-math.test.ts`](lib/portfolio-math.test.ts):
+
+| Step | Result |
+|---|---|
+| BUY 100 GOOG @ 100, BUY 50 GOOG @ 40 (spot 60) | 150 units, avg cost **80**, unrealized **−3,000 (−25%)** |
+| Lot 1 / Lot 2 unrealized | −4,000 (−40%) / **+1,000 (+50%)** |
+| SELL 50 @ 60 allocated to Lot 2 | realized **+1,000**, Lot 2 → CLOSED (kept until archived) |
+| After the sell | 100 units, avg cost **back to 100**, unrealized **−4,000** |
+
+Run it with `npm test` (9 assertions, including FX triangulation and allocation validation).
+
+## API
+
+| Route | Purpose |
+|---|---|
+| `GET /api/portfolio` | Full computed view: positions, lots, totals, quotes, FX (`?refresh=1` bypasses cache) |
+| `GET/POST /api/transactions` | Ledger (`?archived=1\|0`), create BUY/SELL with lot allocations |
+| `PATCH/DELETE /api/transactions/[id]` | Edit, archive/restore, permanent delete (archived only) |
+| `PATCH/DELETE /api/positions/[id]` | Stance/targets, archive/restore (cascades to transactions), permanent delete |
+| `GET/PUT /api/settings` | Preferred currency, refresh interval |
+| `GET /api/market/search?q=` | Ticker autocomplete / validation |
+| `GET /api/market/quotes?symbols=` | Batched spot quotes (60s cache) |
+| `GET /api/export` · `POST /api/import` | CSV backup and bulk onboarding |
+
+## Structure
+
+```
+app/                 Next.js App Router pages + API routes
+components/          dashboard, holdings table, transaction modal, tabs, charts
+lib/portfolio-math.ts   pure math (unit tested)
+lib/portfolio.ts        server-side view assembly + FX conversion
+lib/market.ts           Yahoo Finance client with 60s cache + stale fallback
+lib/types.ts            API response types shared with the UI
+prisma/schema.prisma    AssetPosition · Transaction · SellAllocation · UserSettings
+prisma/seed.ts          sample portfolio (2-lot GOOG, THB blue chip, BTC, archived record)
+```
+
+## Notes & limitations
+
+- The database is local (`prisma/dev.db`, git-ignored). Nothing leaves your machine except quote/FX requests to Yahoo Finance.
+- The quantity of a SELL that already has lot allocations cannot be edited — archive it and create a new SELL (keeps allocation math provable).
+- Realized P&L KPI counts **active** records only; archived records stay out of active totals by design.
+- Yahoo rate limits: quotes are batched and cached for 60s. Invalid tickers show the last cached price with an amber marker instead of failing.
+
+---
+
+MIT — build on it.

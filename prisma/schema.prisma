@@ -1,0 +1,68 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+
+model AssetPosition {
+  id              String        @id @default(cuid())
+  ticker          String        // Yahoo Finance symbol, e.g., AAPL, GOOG, BTC-USD, PTT.BK
+  name            String
+  assetClass      String?       // Stock, ETF, Crypto, Bond, Fund, Cash
+  brokerName      String
+  accountType     String
+  buyingCurrency  String        // ISO code: USD, THB, EUR, etc.
+  positionStance  String        @default("HOLD") // BUY, HOLD, SELL, WATCH
+  targetBuyPrice  Float?
+  targetSellPrice Float?
+  isArchived      Boolean       @default(false)
+  archivedAt      DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  transactions    Transaction[]
+
+  @@unique([ticker, brokerName, accountType])
+}
+
+model Transaction {
+  id              String           @id @default(cuid())
+  positionId      String
+  position        AssetPosition    @relation(fields: [positionId], references: [id], onDelete: Cascade)
+  type            String           // "BUY" or "SELL"
+  date            DateTime
+  amount          Float            // Original transaction quantity
+  pricePerUnit    Float            // Execution price in buyingCurrency
+  fees            Float            @default(0)
+  buyingCurrency  String
+  notes           String?
+  isArchived      Boolean          @default(false)
+  archivedAt      DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  // Lot tracking relations
+  // If type == "BUY", tracks which SELLs consumed units from this lot
+  soldAllocations SellAllocation[] @relation("BuyLot")
+  // If type == "SELL", tracks which BUY lots this sell drew from
+  buyAllocations  SellAllocation[] @relation("SellOrder")
+}
+
+model SellAllocation {
+  id                String      @id @default(cuid())
+  buyTransactionId  String
+  sellTransactionId String
+  quantityAllocated Float       // Units taken from this specific BUY lot
+
+  buyTransaction    Transaction @relation("BuyLot", fields: [buyTransactionId], references: [id], onDelete: Cascade)
+  sellTransaction   Transaction @relation("SellOrder", fields: [sellTransactionId], references: [id], onDelete: Cascade)
+}
+
+model UserSettings {
+  id                String   @id @default("default")
+  preferredCurrency String   @default("USD")
+  refreshIntervalMs Int      @default(60000) // 1 minute auto-refresh
+  updatedAt         DateTime @updatedAt
+}
