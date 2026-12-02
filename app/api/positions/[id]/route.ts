@@ -31,6 +31,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   }
   if (body.name !== undefined && typeof body.name === "string") data.name = body.name;
   if (body.assetClass !== undefined) data.assetClass = body.assetClass === null ? null : String(body.assetClass);
+  if (body.group !== undefined) data.group = body.group === null || body.group === "" ? null : String(body.group);
 
   if (body.isArchived !== undefined) {
     const archived = Boolean(body.isArchived);

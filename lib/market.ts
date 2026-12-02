@@ -1,4 +1,5 @@
 import YahooFinance from "yahoo-finance2";
+import { annualizedVol, priceBand } from "./portfolio-math";
 
 const yf = new YahooFinance({ suppressNotices: ["yahooSurvey"] as never });
 
@@ -157,4 +158,64 @@ export async function searchTickers(query: string): Promise<SearchResult[]> {
       quoteType: (q.quoteType ?? null) as string | null,
       currency: null,
     }));
+}
+
+// Black–Scholes suggestion band: 30-day, two-sided 90% (z = 1.6449), vol from 1 year of daily closes.
+// shortcut: fixed horizon/confidence — add request params when users want other bands.
+const BAND_HORIZON_DAYS = 30;
+const BAND_CONFIDENCE = 0.9;
+const BAND_Z = 1.6449;
+const BAND_TTL_MS = 10 * 60_000;
+
+export interface PriceBandRecord {
+  symbol: string;
+  currency: string | null;
+  spot: number;
+  /** annualized volatility (252-day) used for the band */
+  sigma: number;
+  /** daily closes sampled */
+  samples: number;
+  horizonDays: number;
+  confidence: number;
+  floor: number;
+  ceiling: number;
+  at: number;
+}
+
+const bandCache = new Map<string, PriceBandRecord>();
+
+/** Live spot + GBM (Black–Scholes) floor/ceiling over BAND_HORIZON_DAYS at BAND_CONFIDENCE. Throws on no history. */
+export async function getPriceBand(symbol: string): Promise<PriceBandRecord> {
+  const now = Date.now();
+  const cached = bandCache.get(symbol);
+  if (cached && now - cached.at < BAND_TTL_MS) return cached;
+
+  const period1 = new Date(now - 365 * 24 * 60 * 60 * 1000);
+  const chart = await yf.chart(symbol, { period1, period2: new Date(now), interval: "1d" });
+  const closes = (chart.quotes ?? [])
+    .map((q) => q.adjclose ?? q.close)
+    .filter((c): c is number => typeof c === "number" && c > 0);
+  if (closes.length < 30) throw new Error(`Not enough price history for ${symbol} (${closes.length} days).`);
+
+  const sigma = annualizedVol(closes);
+  if (sigma == null) throw new Error(`Could not compute volatility for ${symbol}.`);
+
+  const quote = (await getQuotes([symbol]))[symbol];
+  const spot = quote?.price ?? closes[closes.length - 1];
+  const { floor, ceiling } = priceBand(spot, sigma, BAND_HORIZON_DAYS, BAND_Z);
+
+  const record: PriceBandRecord = {
+    symbol,
+    currency: quote?.currency ?? null,
+    spot,
+    sigma,
+    samples: closes.length,
+    horizonDays: BAND_HORIZON_DAYS,
+    confidence: BAND_CONFIDENCE,
+    floor,
+    ceiling,
+    at: now,
+  };
+  bandCache.set(symbol, record);
+  return record;
 }

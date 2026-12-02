@@ -75,6 +75,37 @@ export function percentChange(current: number, costBasis: number): number {
   return (current - costBasis) / costBasis;
 }
 
+/** Annualized volatility (252 trading days) from daily closes' log returns. Null when fewer than 2 samples. */
+export function annualizedVol(closes: number[]): number | null {
+  if (closes.length < 2) return null;
+  const rets: number[] = [];
+  for (let i = 1; i < closes.length; i++) {
+    if (closes[i] > 0 && closes[i - 1] > 0) rets.push(Math.log(closes[i] / closes[i - 1]));
+  }
+  if (rets.length < 2) return null;
+  const mean = rets.reduce((s, r) => s + r, 0) / rets.length;
+  const variance = rets.reduce((s, r) => s + (r - mean) ** 2, 0) / (rets.length - 1);
+  return Math.sqrt(variance) * Math.sqrt(252);
+}
+
+/**
+ * Black–Scholes / geometric-Brownian-motion price band over `horizonDays` at a two-sided
+ * normal quantile `z`: S·exp((r−σ²/2)T ∓ zσ√T). Floor = buy zone, ceiling = sell zone.
+ * shortcut: r defaults to 0 (risk-free ~0 over short horizons); pass a rate for long horizons.
+ */
+export function priceBand(
+  spot: number,
+  sigma: number,
+  horizonDays: number,
+  z: number,
+  r = 0
+): { floor: number; ceiling: number } {
+  const t = horizonDays / 365;
+  const drift = (r - 0.5 * sigma * sigma) * t;
+  const width = z * sigma * Math.sqrt(t);
+  return { floor: spot * Math.exp(drift - width), ceiling: spot * Math.exp(drift + width) };
+}
+
 export function portfolioWeight(assetValue: number, totalValue: number): number {
   if (totalValue === 0) return 0;
   return assetValue / totalValue;

@@ -83,7 +83,7 @@ export async function getPortfolio(refresh = false): Promise<PortfolioResponse> 
   });
 
   const tickers = positions.map((p) => p.ticker);
-  const currencies = new Set<string>([pref]);
+  const currencies = new Set<string>([pref, "THB"]); // THB always requested so buying cost can show a real-time THB line
   for (const p of positions) {
     currencies.add(p.buyingCurrency);
     for (const tx of p.transactions) currencies.add(tx.buyingCurrency);
@@ -163,6 +163,11 @@ export async function getPortfolio(refresh = false): Promise<PortfolioResponse> 
       netQty > 0 ? openLots.reduce((s, l) => s + l.remainingQty * l.effectiveUnitCost * rateFor(l.currency, pref), 0) / netQty : 0;
     const costBasisPref = lots.reduce((s, l) => s + l.costBasisPref, 0);
     const realizedPref = sells.reduce((s, tx) => s + sellRealizedPref(tx as TxWithAllocations, fx, pref), 0);
+    // Original price of units still held (fees excluded — they live in the Fees column).
+    // Open-lot fees are pro-rated by remaining qty, so buyingCost + fees === costBasis exactly.
+    const buyingCostNative = lots.reduce((s, l) => s + l.remainingQty * l.pricePerUnit, 0);
+    const feesNative = lots.reduce((s, l) => s + (l.fees * l.remainingQty) / l.originalQty, 0);
+    const buyingCostThb = convert(buyingCostNative, p.buyingCurrency, "THB", fx);
 
     const q = quotes[p.ticker];
     const spot = q?.price ?? null;
@@ -177,6 +182,7 @@ export async function getPortfolio(refresh = false): Promise<PortfolioResponse> 
       ticker: p.ticker,
       name: p.name,
       assetClass: p.assetClass,
+      group: p.group,
       brokerName: p.brokerName,
       accountType: p.accountType,
       buyingCurrency: p.buyingCurrency,
@@ -184,6 +190,9 @@ export async function getPortfolio(refresh = false): Promise<PortfolioResponse> 
       targetBuyPrice: p.targetBuyPrice,
       targetSellPrice: p.targetSellPrice,
       netQty,
+      buyingCostNative,
+      buyingCostThb,
+      feesNative,
       avgCostNative,
       avgCostPref,
       costBasisNative: lots.reduce((s, l) => s + l.costBasis, 0),

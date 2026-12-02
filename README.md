@@ -12,6 +12,9 @@ A local-first, lot-level portfolio tracker for a multi-currency account set. It 
 
 - **Lot-level (specific-identification) accounting** — each BUY stays its own lot forever. Average cost is recomputed only from open lots, so selling a cheap lot correctly moves the average cost *up* instead of hiding the loss.
 - **Expandable holdings** — one row per `Ticker + Broker + Account Type` (toggle: Ticker only). Expanding a row shows every lot with its own live spot, market value and unrealized P&L, so profitable lots are visible even when the overall position is underwater.
+- **Customizable columns** — `Buying Cost` (original price paid for the units you still hold: buying currency on top, live THB underneath) and `Fees` (fees still embedded in open lots) sit beside `Net Qty` and `Avg Cost`. Show/hide and reorder any column via the **Columns** dialog — the layout is saved in your browser.
+- **Groups** — tag positions into your own named groups (assign from the Edit dialog or the transaction form), filter by group, rename a group everywhere at once via **Groups**, and chart allocation by group.
+- **Black–Scholes ceiling/floor** — the Edit dialog's *Suggest* button fills Target Buy / Target Sell from a 30-day, 90% geometric-Brownian-motion band computed from 1 year of daily volatility.
 - **Sell from specific lots** — the Sell modal has a lot allocation picker with **FIFO / LIFO / Lowest Cost / Highest Gain** helpers, per-lot projected realized P&L, and validation that allocations never exceed what a lot still holds.
 - **Multi-currency** — a persistent USD/THB/EUR/GBP/JPY/SGD… switcher revalues totals, cost bases and P&L using live Yahoo FX pairs (`USDTHB=X`), with USD triangulation when a direct pair is missing.
 - **Decision support** — KPI cards (value, cost basis, unrealized, realized, today's P&L), allocation donut by asset/account/broker/currency, top gainers/losers, and `±5%` target-price highlights.
@@ -57,7 +60,7 @@ The first page load fetches live quotes from Yahoo Finance; results are cached i
 3. **Expand a holding** — click a row to open its lots. `Sell Lot` opens the Sell modal pre-filled with that lot's remaining quantity.
 4. **General sell** — `+ Add Sell` lists all open lots; use the FIFO/LIFO/Lowest Cost/Highest Gain buttons, then adjust allocations by hand if you want.
 5. **Archive** — from the holdings row (archives the position and its transactions) or the Transactions tab. Archived records live in the **Archived** tab with Restore / Delete.
-6. **CSV** — `Export` downloads every transaction; `Import` accepts the same columns (`type,date,ticker,name,assetClass,broker,account,amount,pricePerUnit,fees,currency,notes,archived`).
+6. **CSV** — `Export` downloads every transaction; `Import` accepts the same columns (`type,date,ticker,name,assetClass,group,broker,account,amount,pricePerUnit,fees,currency,notes,archived`).
 
 ### Archive rules (why the warnings exist)
 
@@ -85,7 +88,7 @@ Worked example — the required unit test in [`lib/portfolio-math.test.ts`](lib/
 | SELL 50 @ 60 allocated to Lot 2 | realized **+1,000**, Lot 2 → CLOSED (kept until archived) |
 | After the sell | 100 units, avg cost **back to 100**, unrealized **−4,000** |
 
-Run it with `npm test` (9 assertions, including FX triangulation and allocation validation).
+Run it with `npm test` (13 tests, including FX triangulation, allocation validation and the Black–Scholes price band).
 
 ## API
 
@@ -96,8 +99,10 @@ Run it with `npm test` (9 assertions, including FX triangulation and allocation 
 | `PATCH/DELETE /api/transactions/[id]` | Edit, archive/restore, permanent delete (archived only) |
 | `PATCH/DELETE /api/positions/[id]` | Stance/targets, archive/restore (cascades to transactions), permanent delete |
 | `GET/PUT /api/settings` | Preferred currency, refresh interval |
+| `PATCH /api/groups` | Rename a group across every position that uses it |
 | `GET /api/market/search?q=` | Ticker autocomplete / validation |
 | `GET /api/market/quotes?symbols=` | Batched spot quotes (60s cache) |
+| `GET /api/market/band?symbol=` | Black–Scholes floor/ceiling band (30d, 90%, 1-year volatility) |
 | `GET /api/export` · `POST /api/import` | CSV backup and bulk onboarding |
 
 ## Structure
@@ -113,7 +118,17 @@ prisma/schema.prisma    AssetPosition · Transaction · SellAllocation · UserSe
 prisma/seed.ts          sample portfolio (2-lot GOOG, THB blue chip, BTC, archived record)
 ```
 
-## Notes & limitations
+## Notes, caveats & limitations
+
+> **ข้อพึงระวังและต้องรู้ / Read this before trusting a number**
+
+### Caveats of the newer features
+
+- **The Black–Scholes suggestion band is fixed** — 30-day horizon, 90% confidence, risk-free rate `r = 0`, volatility from 1 year of daily closes (252-day annualization), constants in [`lib/market.ts`](lib/market.ts) + [`lib/portfolio-math.ts`](lib/portfolio-math.ts). It is a decision aid, not a price forecast; the `Suggest` button only fills the target inputs — nothing is saved until you press **Save**.
+- **Yahoo rate limits (HTTP 429)** — heavy use can make Yahoo answer `429`; the Suggest button then shows an error and `GET /api/market/band` returns `502`. Wait a minute and retry — band results are cached 10 minutes per symbol, and quotes/FX already fall back to their 60s cache.
+- **`Grouped: Ticker only` rows mix currencies** — Buying Cost / Fees / Avg Cost native figures are summed across brokers even when positions used different buying currencies (the cost-basis columns behaved this way before). Use the default `Ticker + Broker + Account` grouping when you need exact per-currency figures.
+
+### Existing limitations
 
 - The database is local (`prisma/dev.db`, git-ignored). Nothing leaves your machine except quote/FX requests to Yahoo Finance.
 - The quantity of a SELL that already has lot allocations cannot be edited — archive it and create a new SELL (keeps allocation math provable).

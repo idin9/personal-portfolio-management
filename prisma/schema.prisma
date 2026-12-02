@@ -12,6 +12,7 @@ model AssetPosition {
   ticker          String        // Yahoo Finance symbol, e.g., AAPL, GOOG, BTC-USD, PTT.BK
   name            String
   assetClass      String?       // Stock, ETF, Crypto, Bond, Fund, Cash
+  group           String?       // User-defined group name, renameable via PATCH /api/groups
   brokerName      String
   accountType     String
   buyingCurrency  String        // ISO code: USD, THB, EUR, etc.

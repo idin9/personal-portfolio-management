@@ -9,13 +9,14 @@ export async function GET() {
   });
 
   const rows: unknown[][] = [
-    ["type", "date", "ticker", "name", "assetClass", "broker", "account", "amount", "pricePerUnit", "fees", "currency", "notes", "archived"],
+    ["type", "date", "ticker", "name", "assetClass", "group", "broker", "account", "amount", "pricePerUnit", "fees", "currency", "notes", "archived"],
     ...txs.map((t) => [
       t.type,
       t.date.toISOString(),
       t.position.ticker,
       t.position.name,
       t.position.assetClass ?? "",
+      t.position.group ?? "",
       t.position.brokerName,
       t.position.accountType,
       t.amount,

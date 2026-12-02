@@ -30,6 +30,7 @@ interface FormState {
   ticker: string;
   name: string;
   assetClass: string;
+  group: string;
   brokerName: string;
   accountType: string;
   buyingCurrency: string;
@@ -47,6 +48,7 @@ const emptyForm = (now: string, currency: string): FormState => ({
   ticker: "",
   name: "",
   assetClass: "",
+  group: "",
   brokerName: "",
   accountType: "",
   buyingCurrency: currency,
@@ -78,6 +80,7 @@ function initialState(
     form.ticker = targetPosition.ticker;
     form.name = targetPosition.name;
     form.assetClass = targetPosition.assetClass ?? "";
+    form.group = targetPosition.group ?? "";
     form.brokerName = targetPosition.brokerName;
     form.accountType = targetPosition.accountType;
     form.positionStance = targetPosition.positionStance;
@@ -144,6 +147,7 @@ export function TransactionModal({
 
   const brokers = [...new Set(portfolio?.positions.map((p) => p.brokerName) ?? [])];
   const accounts = [...new Set(portfolio?.positions.map((p) => p.accountType) ?? [])];
+  const groups = [...new Set(portfolio?.positions.map((p) => p.group).filter((g): g is string => !!g))];
 
   const openLots = targetPosition?.lots.filter((l) => l.remainingQty > 0) ?? [];
   const lotById = (id: string) => openLots.find((l) => l.id === id);
@@ -215,6 +219,7 @@ export function TransactionModal({
       ticker: form.ticker.trim().toUpperCase(),
       name: form.name.trim() || form.ticker.trim().toUpperCase(),
       assetClass: form.assetClass.trim() || null,
+      group: form.group.trim() || null,
       brokerName: form.brokerName.trim(),
       accountType: form.accountType.trim(),
       buyingCurrency: form.buyingCurrency,
@@ -378,6 +383,14 @@ export function TransactionModal({
                 {["Stock", "ETF", "Crypto", "Bond", "Fund", "Cash"].map((c) => <option key={c} value={c} />)}
               </datalist>
             </div>
+          </div>
+
+          <div className="grid gap-2">
+            <Label htmlFor="group">Group</Label>
+            <Input id="group" list="group-list" value={form.group} onChange={(e) => set("group", e.target.value)} placeholder="Optional — e.g. Long-term, Thai stocks…" />
+            <datalist id="group-list">
+              {groups.map((g) => <option key={g} value={g} />)}
+            </datalist>
           </div>
 
           <div className="grid gap-2">

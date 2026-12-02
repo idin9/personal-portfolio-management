@@ -7,10 +7,11 @@ import { Button } from "@/components/ui/button";
 import { fmtMoney, fmtPct, fmtSignedMoney, pnlClass } from "@/lib/format";
 import type { PositionRow } from "@/lib/types";
 
-type Dimension = "asset" | "account" | "broker" | "currency";
+type Dimension = "asset" | "group" | "account" | "broker" | "currency";
 
 const DIMENSIONS: { id: Dimension; label: string }[] = [
   { id: "asset", label: "Asset" },
+  { id: "group", label: "Group" },
   { id: "account", label: "Account" },
   { id: "broker", label: "Broker" },
   { id: "currency", label: "Currency" },
@@ -22,7 +23,11 @@ function group(positions: PositionRow[], dim: Dimension) {
   const map = new Map<string, number>();
   for (const p of positions) {
     const key =
-      dim === "asset" ? p.ticker : dim === "account" ? p.accountType : dim === "broker" ? p.brokerName : p.buyingCurrency;
+      dim === "asset" ? p.ticker
+      : dim === "group" ? (p.group ?? "Ungrouped")
+      : dim === "account" ? p.accountType
+      : dim === "broker" ? p.brokerName
+      : p.buyingCurrency;
     map.set(key, (map.get(key) ?? 0) + p.marketValuePref);
   }
   return [...map.entries()].map(([name, value]) => ({ name, value })).filter((d) => d.value > 0);

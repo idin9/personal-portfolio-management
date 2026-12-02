@@ -36,7 +36,14 @@ export interface PositionRow {
   positionStance: string;
   targetBuyPrice: number | null;
   targetSellPrice: number | null;
+  group: string | null;
   netQty: number;
+  /** Σ open lots (remainingQty × pricePerUnit) — original price paid for units still held, in buying currency (fees excluded) */
+  buyingCostNative: number;
+  /** same, converted to THB at current rates */
+  buyingCostThb: number;
+  /** fees still embedded in open lots (pro-rata by remaining qty), in buying currency */
+  feesNative: number;
   avgCostNative: number;
   avgCostPref: number;
   /** Σ lot cost basis in each lot's own buying currency (display figure) */

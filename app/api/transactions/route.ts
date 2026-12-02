@@ -22,6 +22,7 @@ interface CreateTransactionBody {
   ticker: string;
   name?: string;
   assetClass?: string;
+  group?: string | null;
   brokerName: string;
   accountType: string;
   buyingCurrency: string;
@@ -108,13 +109,14 @@ export async function POST(req: NextRequest) {
       let positionId: string;
       if (position) {
         positionId = position.id;
-        if (body.positionStance || body.targetBuyPrice !== undefined || body.targetSellPrice !== undefined) {
+        if (body.positionStance || body.targetBuyPrice !== undefined || body.targetSellPrice !== undefined || body.group !== undefined) {
           await tx.assetPosition.update({
             where: { id: positionId },
             data: {
               ...(body.positionStance ? { positionStance: body.positionStance } : {}),
               ...(body.targetBuyPrice !== undefined ? { targetBuyPrice: body.targetBuyPrice } : {}),
               ...(body.targetSellPrice !== undefined ? { targetSellPrice: body.targetSellPrice } : {}),
+              ...(body.group !== undefined ? { group: body.group?.trim() || null } : {}),
             },
           });
         }
@@ -124,6 +126,7 @@ export async function POST(req: NextRequest) {
             ticker: body.ticker,
             name: body.name?.trim() || body.ticker,
             assetClass: body.assetClass ?? null,
+            group: body.group?.trim() || null,
             brokerName: body.brokerName,
             accountType: body.accountType,
             buyingCurrency: currency,

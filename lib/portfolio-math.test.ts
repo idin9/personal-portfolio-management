@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   allocationRealizedPnl,
+  annualizedVol,
   assetAverageCost,
   convert,
   effectiveUnitCost,
   fxRate,
   pickLots,
+  priceBand,
   remainingQty,
   unrealizedPnl,
   validateAllocations,
@@ -121,5 +123,39 @@ describe("fx conversion", () => {
     expect(fxRate("USD", "XYZ", rates)).toBeNull();
     expect(convert(100, "USD", "XYZ", rates)).toBe(100);
     expect(convert(100, "USD", "THB", rates)).toBe(3550);
+  });
+});
+
+describe("Black–Scholes price band", () => {
+  it("annualizes volatility from daily log returns", () => {
+    expect(annualizedVol([100, 100, 100])).toBe(0); // flat series → zero vol
+    expect(annualizedVol([100])).toBeNull();
+    // each return exactly ln(1.01): sample stddev is 0 → annualized still 0
+    const climbing = Array.from({ length: 40 }, (_, i) => 100 * Math.pow(1.01, i));
+    expect(annualizedVol(climbing)).toBeCloseTo(0, 10);
+    // alternating ±5% moves → strictly positive vol
+    const zigzag = Array.from({ length: 41 }, (_, i) => 100 * Math.pow(1.05, i % 2));
+    expect(annualizedVol(zigzag)!).toBeGreaterThan(0);
+  });
+
+  it("brackets the spot price and is centered on the drift", () => {
+    const { floor, ceiling } = priceBand(100, 0.4, 30, 1.6449);
+    expect(floor).toBeLessThan(100);
+    expect(ceiling).toBeGreaterThan(100);
+    // geometric center of the band is spot·exp(drift), not spot itself
+    const drift = (0 - 0.5 * 0.4 ** 2) * (30 / 365);
+    expect(Math.log(floor / 100) + Math.log(ceiling / 100)).toBeCloseTo(2 * drift, 10);
+  });
+
+  it("collapses to the spot price with zero volatility", () => {
+    const { floor, ceiling } = priceBand(100, 0, 30, 1.6449);
+    expect(floor).toBeCloseTo(100, 10);
+    expect(ceiling).toBeCloseTo(100, 10);
+  });
+
+  it("widens with horizon", () => {
+    const narrow = priceBand(100, 0.4, 7, 1.6449);
+    const wide = priceBand(100, 0.4, 90, 1.6449);
+    expect(wide.ceiling - wide.floor).toBeGreaterThan(narrow.ceiling - narrow.floor);
   });
 });
