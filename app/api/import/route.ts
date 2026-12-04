@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { currentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { parseCsv } from "@/lib/csv";
 import { effectiveUnitCost, pickLots, remainingQty, validateAllocations, type LotView } from "@/lib/portfolio-math";
@@ -33,6 +34,8 @@ function mapRow(headers: string[], row: string[]): Record<string, string> {
 const err = (message: string, status = 400) => Response.json({ error: message }, { status });
 
 export async function POST(req: NextRequest) {
+  const user = await currentUser();
+  if (!user) return err("Sign in required.", 401);
   const body = (await req.json().catch(() => null)) as { csv?: string } | null;
   if (!body?.csv) return err("Provide a csv string in the request body.");
 
@@ -67,13 +70,14 @@ export async function POST(req: NextRequest) {
       const notes = r.notes || null;
       const archived = r.archived === "1" || r.archived?.toLowerCase() === "true";
 
-      let position = await prisma.assetPosition.findUnique({
-        where: { ticker_brokerName_accountType: { ticker, brokerName: broker, accountType: account } },
+      let position = await prisma.assetPosition.findFirst({
+        where: { userId: user.id, ticker, brokerName: broker, accountType: account },
         include: { transactions: { include: { soldAllocations: { include: { sellTransaction: true } } } } },
       });
       if (!position) {
         position = await prisma.assetPosition.create({
           data: {
+            userId: user.id,
             ticker,
             name: r.name || ticker,
             assetClass: r.assetClass || null,
@@ -88,7 +92,7 @@ export async function POST(req: NextRequest) {
 
       if (type === "BUY") {
         const buy = await prisma.transaction.create({
-          data: { positionId: position.id, type, date, amount, pricePerUnit, fees, buyingCurrency: currency, notes, isArchived: archived, archivedAt: archived ? new Date() : null },
+          data: { userId: user.id, positionId: position.id, type, date, amount, pricePerUnit, fees, buyingCurrency: currency, notes, isArchived: archived, archivedAt: archived ? new Date() : null },
         });
         created.push(buy.id);
         continue;
@@ -113,7 +117,7 @@ export async function POST(req: NextRequest) {
 
       const sell = await prisma.$transaction(async (tx) => {
         const s = await tx.transaction.create({
-          data: { positionId: position!.id, type, date, amount, pricePerUnit, fees, buyingCurrency: currency, notes, isArchived: archived, archivedAt: archived ? new Date() : null },
+          data: { userId: user.id, positionId: position!.id, type, date, amount, pricePerUnit, fees, buyingCurrency: currency, notes, isArchived: archived, archivedAt: archived ? new Date() : null },
         });
         await tx.sellAllocation.createMany({
           data: allocations.map((a) => ({ buyTransactionId: a.buyLotId, sellTransactionId: s.id, quantityAllocated: a.quantity })),

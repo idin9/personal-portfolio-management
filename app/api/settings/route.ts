@@ -1,14 +1,19 @@
 import { NextRequest } from "next/server";
+import { currentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { loadSettings } from "@/lib/portfolio";
 
 
 export async function GET() {
-  const settings = await loadSettings();
-  return Response.json({ ...settings, authEnabled: !!process.env.APP_PASSWORD });
+  const user = await currentUser();
+  if (!user) return Response.json({ error: "Sign in required." }, { status: 401 });
+  const settings = await loadSettings(user.id);
+  return Response.json(settings);
 }
 
 export async function PUT(req: NextRequest) {
+  const user = await currentUser();
+  if (!user) return Response.json({ error: "Sign in required." }, { status: 401 });
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
   if (!body) return Response.json({ error: "Invalid JSON body." }, { status: 400 });
 
@@ -24,7 +29,7 @@ export async function PUT(req: NextRequest) {
     data.refreshIntervalMs = Math.round(ms);
   }
 
-  await loadSettings();
-  const settings = await prisma.userSettings.update({ where: { id: "default" }, data });
-  return Response.json(settings);
+  const settings = await loadSettings(user.id);
+  const updated = await prisma.userSettings.update({ where: { id: settings.id }, data });
+  return Response.json(updated);
 }

@@ -1,72 +1,48 @@
-// Single-password access control.
+// Accounts, passwords and sessions.
 //
-// Set APP_PASSWORD in .env.local and every route is gated by proxy.ts.
-// Sessions are stateless HMAC-signed expiry tokens in an httpOnly cookie —
-// no server session store to lose. APP_PASSWORD unset → auth off (local-first
-// default), so set it before the app is reachable from anything but this machine.
-// Changing APP_PASSWORD (with no SESSION_SECRET set) invalidates every session.
+// One account = one portfolio: every portfolio row carries userId, and each
+// request resolves the signed-in user from an opaque session cookie (Session
+// row in SQLite, looked up directly by proxy.ts on every request). There is no
+// global secret to configure — sessions live in the database.
+import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { cookies } from "next/headers";
+import { prisma } from "./db";
 
 export const SESSION_COOKIE = "portfolio_session";
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
+/* ------------------------------ passwords ------------------------------ */
+
+export function hashPassword(password: string): string {
+  const salt = randomBytes(16).toString("base64url");
+  return `scrypt$${salt}$${scryptSync(password, salt, 32).toString("base64url")}`;
+}
+
+export function verifyPassword(provided: string, stored: string): boolean {
+  const [algo, salt, hash] = stored.split("$");
+  if (algo !== "scrypt" || !salt || !hash) return false;
+  const actual = scryptSync(provided, salt, 32);
+  const expected = Buffer.from(hash, "base64url");
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
+/** INVITE_CODE unset → registration is open (the app's local-first convention). */
+export function verifyInviteCode(provided: string): boolean {
+  const expected = process.env.INVITE_CODE;
+  if (!expected) return true;
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/* ------------------------------ lockout ------------------------------- */
 // Brute-force guard: MAX_FAILURES wrong passwords within the window lock that
 // client for LOCK_MS. In-memory, so it resets if the server restarts.
 const MAX_FAILURES = 5;
 const FAILURE_WINDOW_MS = 15 * 60_000;
 const LOCK_MS = 60_000;
 
-const enc = new TextEncoder();
 const failures = new Map<string, { fails: number; last: number; lockedUntil: number }>();
-
-function b64url(bytes: Uint8Array): string {
-  let s = "";
-  for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-async function hmac(secret: string, msg: string): Promise<Uint8Array> {
-  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(msg)));
-}
-
-async function sha256(s: string): Promise<Uint8Array> {
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s)));
-}
-
-/** Constant-time byte compare — comparison time must not leak the secret. */
-function equal(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
-  return diff === 0;
-}
-
-/** `${expiry}.${hmac}` — verifiable without any server-side state. */
-export async function signSession(secret: string, now = Date.now()): Promise<string> {
-  const exp = now + SESSION_TTL_MS;
-  return `${exp}.${b64url(await hmac(secret, String(exp)))}`;
-}
-
-export async function verifySession(token: string | undefined | null, secret: string, now = Date.now()): Promise<boolean> {
-  if (!token) return false;
-  const dot = token.indexOf(".");
-  if (dot < 1) return false;
-  const exp = Number(token.slice(0, dot));
-  if (!Number.isFinite(exp) || exp <= now) return false;
-  let given: Uint8Array;
-  try {
-    given = Uint8Array.from(atob(token.slice(dot + 1).replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
-  } catch {
-    return false;
-  }
-  return equal(await hmac(secret, token.slice(0, dot)), given);
-}
-
-/** Hash both sides first so the comparison takes the same time for any password. */
-export async function verifyPassword(provided: string, expected: string): Promise<boolean> {
-  const [a, b] = await Promise.all([sha256(provided), sha256(expected)]);
-  return equal(a, b);
-}
 
 /** Milliseconds until this client may try again (0 = allowed now). */
 export function loginLockMs(key: string, now = Date.now()): number {
@@ -95,4 +71,40 @@ export function recordFailedLogin(key: string, now = Date.now()): void {
 
 export function clearFailedLogins(key: string): void {
   failures.delete(key);
+}
+
+/* ------------------------------ sessions ------------------------------ */
+
+export type SessionUser = { id: string; username: string };
+
+/** Resolve a session cookie to its user (proxy.ts and route handlers both use this). */
+export async function verifySessionToken(token: string | undefined | null): Promise<SessionUser | null> {
+  if (!token) return null;
+  const session = await prisma.session.findUnique({
+    where: { token },
+    include: { user: { select: { id: true, username: true } } },
+  });
+  if (!session || session.expiresAt.getTime() <= Date.now()) return null;
+  return session.user;
+}
+
+/** The signed-in user for this request, or null. */
+export async function currentUser(): Promise<SessionUser | null> {
+  const jar = await cookies();
+  return verifySessionToken(jar.get(SESSION_COOKIE)?.value);
+}
+
+/** Create a session row and return the token to put in the cookie. */
+export async function createSession(userId: string): Promise<string> {
+  const now = Date.now();
+  const token = randomBytes(32).toString("base64url");
+  await prisma.$transaction([
+    prisma.session.deleteMany({ where: { expiresAt: { lt: new Date(now) } } }), // opportunistic cleanup
+    prisma.session.create({ data: { token, userId, expiresAt: new Date(now + SESSION_TTL_MS) } }),
+  ]);
+  return token;
+}
+
+export async function destroySession(token: string | undefined | null): Promise<void> {
+  if (token) await prisma.session.deleteMany({ where: { token } });
 }

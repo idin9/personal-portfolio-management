@@ -1,9 +1,13 @@
+import { currentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { toCsv } from "@/lib/csv";
 
 
 export async function GET() {
+  const user = await currentUser();
+  if (!user) return Response.json({ error: "Sign in required." }, { status: 401 });
   const txs = await prisma.transaction.findMany({
+    where: { userId: user.id },
     include: { position: true },
     orderBy: [{ date: "asc" }, { createdAt: "asc" }],
   });

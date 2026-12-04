@@ -1,13 +1,16 @@
 import { NextRequest } from "next/server";
+import { currentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { getTransactions } from "@/lib/portfolio";
 import { effectiveUnitCost, pickLots, remainingQty, validateAllocations, type LotView } from "@/lib/portfolio-math";
 
 
 export async function GET(req: NextRequest) {
+  const user = await currentUser();
+  if (!user) return Response.json({ error: "Sign in required." }, { status: 401 });
   const param = req.nextUrl.searchParams.get("archived");
   const archived = param === null ? false : param === "all" ? null : param === "1";
-  const transactions = await getTransactions(archived);
+  const transactions = await getTransactions(user.id, archived);
   return Response.json({ transactions });
 }
 
@@ -79,6 +82,8 @@ function openLotsOf(position: PositionWithAllocations): LotView[] {
 }
 
 export async function POST(req: NextRequest) {
+  const user = await currentUser();
+  if (!user) return err("Sign in required.", 401);
   const body = (await req.json().catch(() => null)) as CreateTransactionBody | null;
   if (!body) return err("Invalid JSON body.");
   if (body.type !== "BUY" && body.type !== "SELL") return err("type must be BUY or SELL.");
@@ -95,14 +100,8 @@ export async function POST(req: NextRequest) {
 
   try {
     const id = await prisma.$transaction(async (tx) => {
-      const position = await tx.assetPosition.findUnique({
-        where: {
-          ticker_brokerName_accountType: {
-            ticker: body.ticker,
-            brokerName: body.brokerName,
-            accountType: body.accountType,
-          },
-        },
+      const position = await tx.assetPosition.findFirst({
+        where: { userId: user.id, ticker: body.ticker, brokerName: body.brokerName, accountType: body.accountType },
         include: { transactions: { include: { soldAllocations: { include: { sellTransaction: true } } } } },
       });
 
@@ -123,6 +122,7 @@ export async function POST(req: NextRequest) {
       } else {
         const created = await tx.assetPosition.create({
           data: {
+            userId: user.id,
             ticker: body.ticker,
             name: body.name?.trim() || body.ticker,
             assetClass: body.assetClass ?? null,
@@ -149,6 +149,7 @@ export async function POST(req: NextRequest) {
 
         const sell = await tx.transaction.create({
           data: {
+            userId: user.id,
             positionId,
             type: "SELL",
             date,
@@ -171,6 +172,7 @@ export async function POST(req: NextRequest) {
 
       const buy = await tx.transaction.create({
         data: {
+          userId: user.id,
           positionId,
           type: "BUY",
           date,

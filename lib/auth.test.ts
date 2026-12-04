@@ -1,32 +1,38 @@
-import { describe, expect, it } from "vitest";
-import { SESSION_TTL_MS, clearFailedLogins, loginLockMs, recordFailedLogin, signSession, verifyPassword, verifySession } from "./auth";
+import { afterEach, describe, expect, it } from "vitest";
+import { clearFailedLogins, hashPassword, loginLockMs, recordFailedLogin, verifyInviteCode, verifyPassword } from "./auth";
 
-describe("session tokens", () => {
-  it("verifies its own token and rejects tampering", async () => {
-    const now = 1_000_000;
-    const token = await signSession("secret", now);
-    expect(await verifySession(token, "secret", now)).toBe(true);
-    expect(await verifySession(token, "other-secret", now)).toBe(false);
-    expect(await verifySession(`${token.slice(0, -2)}xx`, "secret", now)).toBe(false);
-    expect(await verifySession("garbage", "secret", now)).toBe(false);
-    expect(await verifySession("", "secret", now)).toBe(false);
-    expect(await verifySession(undefined, "secret", now)).toBe(false);
+describe("password hashing", () => {
+  it("verifies its own hash and rejects everything else", () => {
+    const stored = hashPassword("correct horse battery staple");
+    expect(verifyPassword("correct horse battery staple", stored)).toBe(true);
+    expect(verifyPassword("Correct horse battery staple", stored)).toBe(false);
+    expect(verifyPassword("", stored)).toBe(false);
+    expect(verifyPassword("x", "not-a-hash")).toBe(false);
+    expect(verifyPassword("x", "scrypt$$")).toBe(false);
+    expect(verifyPassword("x", "bcrypt$abc$def")).toBe(false);
   });
 
-  it("stops verifying at the TTL", async () => {
-    const now = 1_000_000;
-    const token = await signSession("secret", now);
-    expect(await verifySession(token, "secret", now + SESSION_TTL_MS - 1)).toBe(true);
-    expect(await verifySession(token, "secret", now + SESSION_TTL_MS)).toBe(false);
+  it("salts every hash independently", () => {
+    expect(hashPassword("same-password")).not.toBe(hashPassword("same-password"));
   });
 });
 
-describe("password check", () => {
-  it("accepts only the exact password", async () => {
-    expect(await verifyPassword("hunter2", "hunter2")).toBe(true);
-    expect(await verifyPassword("hunter3", "hunter2")).toBe(false);
-    expect(await verifyPassword("", "hunter2")).toBe(false);
-    expect(await verifyPassword("hunter2", "")).toBe(false);
+describe("invite code", () => {
+  afterEach(() => {
+    delete process.env.INVITE_CODE;
+  });
+
+  it("requires an exact match while INVITE_CODE is set", () => {
+    process.env.INVITE_CODE = "be-early";
+    expect(verifyInviteCode("be-early")).toBe(true);
+    expect(verifyInviteCode("be-early ")).toBe(false);
+    expect(verifyInviteCode("Be-Early")).toBe(false);
+    expect(verifyInviteCode("")).toBe(false);
+  });
+
+  it("stays open while INVITE_CODE is unset", () => {
+    expect(verifyInviteCode("anything")).toBe(true);
+    expect(verifyInviteCode("")).toBe(true);
   });
 });
 

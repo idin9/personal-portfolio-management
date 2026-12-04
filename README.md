@@ -54,19 +54,22 @@ npm run start        # serve the production build
 
 The first page load fetches live quotes from Yahoo Finance (results are cached in memory for **60 seconds**). The page then auto-refreshes every **15 minutes** by default (configurable via `refreshIntervalMs` in the settings table) — press **Refresh** whenever you want live prices right now.
 
-## Access control
+First run opens the account screen: register with your invite code (the first account adopts the seeded portfolio).
 
-Set `APP_PASSWORD` in `.env.local` and every page **and every API route** is gated behind a login screen:
+## Accounts & access control
+
+Every account has its own portfolio. Registration is gated by an invite code in `.env.local`:
 
 ```bash
-echo "APP_PASSWORD=$(openssl rand -base64 15 | tr -d '/+=' | head -c 16)" >> .env.local
+echo "INVITE_CODE=$(openssl rand -base64 15 | tr -d '/+=' | head -c 16)" >> .env.local
 npm run dev        # restart the server after editing .env.local
 ```
 
-- **Sessions** — signing in stores an HMAC-signed expiry token in an `httpOnly` cookie (30 days, no server-side session store to lose). The signing key is `SESSION_SECRET` if you set one, otherwise `APP_PASSWORD` itself — so changing the password signs every session out.
-- **Brute force** — 5 wrong passwords from the same client within 15 minutes lock that client out for 60 seconds.
-- **Signed out = `401`** — API calls without a valid cookie answer `401` (the app then bounces you to `/login`), and the lock icon in the top bar signs you out.
-- **Auth is off while `APP_PASSWORD` is unset** — the local-first default — so set it before the app is reachable from anything but this machine.
+- **First account adopts existing data** — whoever registers first takes over every row already in `dev.db` (the single-user setup), so nothing is lost when you add accounts. Every later account starts empty.
+- **Sessions** — signing in stores an opaque random token (a `Session` row in SQLite) in an `httpOnly` cookie for 30 days. Signing out deletes the row, so the cookie is dead immediately.
+- **Scoping** — every query filters by the session's `userId`; another account's record ids answer `404`, and API calls without a valid cookie answer `401` (the app then bounces you to `/login`).
+- **Brute force** — 5 failed attempts (wrong password, unknown user, or wrong invite code) from the same client within 15 minutes lock that client out for 60 seconds.
+- **Open registration** — while `INVITE_CODE` is unset, anyone who can reach the server can create an account (each still sees only their own data).
 
 ## How to use it
 
@@ -121,6 +124,8 @@ Run it with `npm test` (13 tests, including FX triangulation, allocation validat
 | `GET /api/market/fib?symbol=` | Fibonacci floor/ceiling from the last 180-day swing (61.8% retrace / 1.618 extension) |
 | `GET /api/export` · `POST /api/import` | CSV backup and bulk onboarding |
 
+All routes require a session cookie (`401` otherwise) and are scoped to the signed-in account.
+
 ## Structure
 
 ```
@@ -128,9 +133,10 @@ app/                 Next.js App Router pages + API routes
 components/          dashboard, holdings table, transaction modal, tabs, charts
 lib/portfolio-math.ts   pure math (unit tested)
 lib/portfolio.ts        server-side view assembly + FX conversion
+lib/auth.ts             accounts (scrypt), sessions, invite code, lockout
 lib/market.ts           Yahoo Finance client with 60s cache + stale fallback
 lib/types.ts            API response types shared with the UI
-prisma/schema.prisma    AssetPosition · Transaction · SellAllocation · UserSettings
+prisma/schema.prisma    AssetPosition · Transaction · SellAllocation · UserSettings · User · Session
 prisma/seed.ts          sample portfolio (2-lot GOOG, THB blue chip, BTC, archived record)
 ```
 
@@ -142,7 +148,7 @@ prisma/seed.ts          sample portfolio (2-lot GOOG, THB blue chip, BTC, archiv
 
 - **The Black–Scholes suggestion band is fixed** — 30-day horizon, 90% confidence, risk-free rate `r = 0`, volatility from 1 year of daily closes (252-day annualization), constants in [`lib/market.ts`](lib/market.ts) + [`lib/portfolio-math.ts`](lib/portfolio-math.ts). It is a decision aid, not a price forecast; the `Suggest` button only fills the target inputs — nothing is saved until you press **Save**.
 - **The Fibonacci suggestion is fixed too** — 180-day swing, floor = 61.8% retracement, ceiling = 1.618 extension (ratios in [`lib/portfolio-math.ts`](lib/portfolio-math.ts)). A swing whose low is near the high gives a very narrow band; treat it as one reference among others.
-- **Auth is one shared password** — sessions are a signed cookie (no per-user accounts), the 5-attempts lockout lives in memory (it resets if the server restarts), and the cookie travels over plain HTTP if you serve the app on `http://LAN-IP`. Put HTTPS in front (tunnel/reverse proxy) before exposing it beyond this machine.
+- **Accounts, not a shared password** — passwords are scrypt-hashed per user, sessions are opaque rows in SQLite (signing out deletes the row), and the 5-attempts lockout lives in memory (it resets if the server restarts). There is no password reset: register a new account or edit `passwordHash` in `dev.db`. The cookie travels over plain HTTP if you serve the app on `http://LAN-IP` — put HTTPS in front (tunnel/reverse proxy) before exposing it beyond this machine.
 - **Yahoo rate limits (HTTP 429)** — every Yahoo request goes through one gate in [`lib/market.ts`](lib/market.ts): calls are spaced ≥1s apart and never run in parallel. If Yahoo answers `429` (or the request fails), the gate backs off — 60s, doubling to a 10-minute cap, reset by the next success — and refuses further calls until it expires, so the app stops hammering instead of retrying every poll. During the cooldown the dashboard keeps serving its last quotes (`stale` flag, yellow marker), while `GET /api/market/band` / `fib` answer `502` with *"Yahoo is rate-limiting requests — try again in Ns"*. Band results are also cached 10 minutes per symbol, quotes/FX 60s.
 - **`Grouped: Ticker only` rows mix currencies** — Buying Cost / Fees / Avg Cost native figures are summed across brokers even when positions used different buying currencies (the cost-basis columns behaved this way before). Use the default `Ticker + Broker + Account` grouping when you need exact per-currency figures.
 

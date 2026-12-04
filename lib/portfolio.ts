@@ -4,10 +4,10 @@ import { assetAverageCost, convert, effectiveUnitCost, fxRate, percentChange, re
 
 import type { LotRow, PortfolioResponse, PositionRow, TransactionRow } from "./types";
 
-export async function loadSettings() {
-  const existing = await prisma.userSettings.findUnique({ where: { id: "default" } });
+export async function loadSettings(userId: string) {
+  const existing = await prisma.userSettings.findUnique({ where: { userId } });
   if (existing) return existing;
-  return prisma.userSettings.create({ data: { id: "default" } });
+  return prisma.userSettings.create({ data: { userId } });
 }
 
 type TxWithAllocations = {
@@ -68,17 +68,17 @@ function targetSignal(
   return "NONE";
 }
 
-export async function getPortfolio(refresh = false): Promise<PortfolioResponse> {
-  const settings = await loadSettings();
+export async function getPortfolio(userId: string, refresh = false): Promise<PortfolioResponse> {
+  const settings = await loadSettings(userId);
   const pref = settings.preferredCurrency;
 
   const positions = await prisma.assetPosition.findMany({
-    where: { isArchived: false },
+    where: { userId, isArchived: false },
     include: { transactions: { include: txInclude } },
     orderBy: [{ ticker: "asc" }],
   });
   const archivedPositions = await prisma.assetPosition.findMany({
-    where: { isArchived: true },
+    where: { userId, isArchived: true },
     orderBy: { archivedAt: "desc" },
   });
 
@@ -257,9 +257,9 @@ export async function getPortfolio(refresh = false): Promise<PortfolioResponse> 
   };
 }
 
-export async function getTransactions(archived: boolean | null): Promise<TransactionRow[]> {
-  const where = archived === null ? {} : { isArchived: archived };
-  const settings = await loadSettings();
+export async function getTransactions(userId: string, archived: boolean | null): Promise<TransactionRow[]> {
+  const where = { userId, ...(archived === null ? {} : { isArchived: archived }) };
+  const settings = await loadSettings(userId);
   const pref = settings.preferredCurrency;
 
   const txs = await prisma.transaction.findMany({

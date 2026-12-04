@@ -113,17 +113,15 @@ export function TopBar({
             <Plus className="size-3.5" /> Add Transaction
           </Button>
 
-          {settings?.authEnabled && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-7 w-7 p-0"
-              title="Sign out"
-              onClick={() => void logout()}
-            >
-              <LogOut className="size-3.5" />
-            </Button>
-          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-7 w-7 p-0"
+            title="Sign out"
+            onClick={() => void logout()}
+          >
+            <LogOut className="size-3.5" />
+          </Button>
         </div>
       </div>
     </header>

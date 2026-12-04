@@ -1,16 +1,20 @@
 import { NextRequest } from "next/server";
+import { currentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 
 
 const err = (message: string, status = 400) => Response.json({ error: message }, { status });
 
 export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const user = await currentUser();
+  if (!user) return err("Sign in required.", 401);
   const { id } = await ctx.params;
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
   if (!body) return err("Invalid JSON body.");
 
-  const tx = await prisma.transaction.findUnique({
-    where: { id },
+  // Scoped by owner: someone else's id is simply "not found".
+  const tx = await prisma.transaction.findFirst({
+    where: { id, userId: user.id },
     include: { soldAllocations: { include: { sellTransaction: true } }, buyAllocations: true },
   });
   if (!tx) return err("Transaction not found.", 404);
@@ -72,8 +76,10 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
 }
 
 export async function DELETE(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const user = await currentUser();
+  if (!user) return err("Sign in required.", 401);
   const { id } = await ctx.params;
-  const tx = await prisma.transaction.findUnique({ where: { id } });
+  const tx = await prisma.transaction.findFirst({ where: { id, userId: user.id } });
   if (!tx) return err("Transaction not found.", 404);
   if (!tx.isArchived) return err("Archive the transaction before permanently deleting it.");
   await prisma.transaction.delete({ where: { id } });

@@ -7,8 +7,13 @@ datasource db {
   url      = "file:./dev.db"
 }
 
+// Every portfolio row carries the owner. userId stays nullable only until the
+// first account registers: that registration claims all pre-existing rows
+// (see claimOrphanedRows() in app/login/actions.ts), after which every write
+// sets it from the session.
 model AssetPosition {
   id              String        @id @default(cuid())
+  userId          String?
   ticker          String        // Yahoo Finance symbol, e.g., AAPL, GOOG, BTC-USD, PTT.BK
   name            String
   assetClass      String?       // Stock, ETF, Crypto, Bond, Fund, Cash
@@ -23,13 +28,15 @@ model AssetPosition {
   archivedAt      DateTime?
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
+  user            User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
   transactions    Transaction[]
 
-  @@unique([ticker, brokerName, accountType])
+  @@unique([userId, ticker, brokerName, accountType])
 }
 
 model Transaction {
   id              String           @id @default(cuid())
+  userId          String?
   positionId      String
   position        AssetPosition    @relation(fields: [positionId], references: [id], onDelete: Cascade)
   type            String           // "BUY" or "SELL"
@@ -43,12 +50,15 @@ model Transaction {
   archivedAt      DateTime?
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
+  user            User?            @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   // Lot tracking relations
   // If type == "BUY", tracks which SELLs consumed units from this lot
   soldAllocations SellAllocation[] @relation("BuyLot")
   // If type == "SELL", tracks which BUY lots this sell drew from
   buyAllocations  SellAllocation[] @relation("SellOrder")
+
+  @@index([userId])
 }
 
 model SellAllocation {
@@ -62,8 +72,32 @@ model SellAllocation {
 }
 
 model UserSettings {
-  id                String   @id @default("default")
+  id                String   @id @default(cuid())
+  userId            String?  @unique
   preferredCurrency String   @default("USD")
   refreshIntervalMs Int      @default(900000) // 15-minute auto-refresh (press Refresh for live data)
   updatedAt         DateTime @updatedAt
+  user              User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model User {
+  id           String        @id @default(cuid())
+  username     String        @unique
+  passwordHash String // scrypt: see lib/auth.ts
+  createdAt    DateTime      @default(now())
+  sessions     Session[]
+  settings     UserSettings[]
+  positions    AssetPosition[]
+  transactions Transaction[]
+}
+
+// Opaque browser session — looked up directly by proxy.ts on every request.
+model Session {
+  token     String   @id
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }

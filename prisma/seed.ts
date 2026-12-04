@@ -89,11 +89,14 @@ async function main() {
   await prisma.sellAllocation.deleteMany();
   await prisma.transaction.deleteMany();
   await prisma.assetPosition.deleteMany();
-  await prisma.userSettings.upsert({ where: { id: "default" }, update: {}, create: { id: "default" } });
+  // Sample rows carry no owner until the first account registers (it claims them);
+  // when an account already exists, seed into its portfolio instead.
+  const owner = await prisma.user.findFirst();
 
   for (const spec of seed) {
     const position = await prisma.assetPosition.create({
       data: {
+        userId: owner?.id ?? null,
         ticker: spec.ticker,
         name: spec.name,
         assetClass: spec.assetClass,
@@ -110,6 +113,7 @@ async function main() {
     for (const lot of spec.lots) {
       const created = await prisma.transaction.create({
         data: {
+          userId: owner?.id ?? null,
           positionId: position.id,
           type: BUY,
           date: new Date(lot.date),
@@ -126,6 +130,7 @@ async function main() {
     for (const sell of spec.sells ?? []) {
       const sellTx = await prisma.transaction.create({
         data: {
+          userId: owner?.id ?? null,
           positionId: position.id,
           type: SELL,
           date: new Date(sell.date),
@@ -147,10 +152,11 @@ async function main() {
   }
 
   // One archived record so the Archived tab has something to restore.
-  const aapl = await prisma.assetPosition.findUnique({ where: { ticker_brokerName_accountType: { ticker: "AAPL", brokerName: "Schwab", accountType: "Retirement" } } });
+  const aapl = await prisma.assetPosition.findFirst({ where: { ticker: "AAPL", brokerName: "Schwab", accountType: "Retirement" } });
   if (aapl) {
     await prisma.transaction.create({
       data: {
+        userId: owner?.id ?? null,
         positionId: aapl.id,
         type: SELL,
         date: new Date("2026-05-20T14:30:00.000Z"),
