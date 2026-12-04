@@ -1,7 +1,74 @@
 import YahooFinance from "yahoo-finance2";
-import { annualizedVol, priceBand } from "./portfolio-math";
+import { annualizedVol, fibonacciSwing, priceBand } from "./portfolio-math";
 
 const yf = new YahooFinance({ suppressNotices: ["yahooSurvey"] as never });
+
+// --- Yahoo call gate ---------------------------------------------------------
+// Yahoo answers HTTP 429 when calls arrive in bursts, or when we keep retrying
+// while it is limiting us. Every Yahoo request therefore goes through one
+// serialized gate: at least YAHOO_GAP_MS apart, and after a failure no calls at
+// all until an exponentially growing cooldown expires — callers serve their
+// own cache meanwhile instead of hammering the API.
+// shortcut: gap/cooldown are conservative guesses; Yahoo publishes no limits.
+const YAHOO_GAP_MS = 1_000;
+const YAHOO_BACKOFF_BASE_MS = 60_000;
+const YAHOO_BACKOFF_MAX_MS = 10 * 60_000;
+
+export interface YahooGate {
+  /** Run one Yahoo request, respecting the gap and the rate-limit cooldown. */
+  call<T>(fn: () => Promise<T>): Promise<T>;
+}
+
+export function createYahooGate(
+  opts: {
+    now?: () => number;
+    sleep?: (ms: number) => Promise<void>;
+    gapMs?: number;
+    backoffBaseMs?: number;
+    backoffMaxMs?: number;
+  } = {}
+): YahooGate {
+  const now = opts.now ?? Date.now;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const gapMs = opts.gapMs ?? YAHOO_GAP_MS;
+  const baseMs = opts.backoffBaseMs ?? YAHOO_BACKOFF_BASE_MS;
+  const maxMs = opts.backoffMaxMs ?? YAHOO_BACKOFF_MAX_MS;
+
+  let chain: Promise<unknown> = Promise.resolve();
+  let lastCallAt = Number.NEGATIVE_INFINITY;
+  let pausedUntil = 0;
+  let backoffMs = 0;
+
+  return {
+    call<T>(fn: () => Promise<T>): Promise<T> {
+      const run = chain.then(async () => {
+        if (now() < pausedUntil) {
+          throw new Error(`Yahoo is rate-limiting requests — try again in ${Math.ceil((pausedUntil - now()) / 1000)}s.`);
+        }
+        const wait = lastCallAt + gapMs - now();
+        if (wait > 0) await sleep(wait);
+        lastCallAt = now();
+        try {
+          const out = await fn();
+          pausedUntil = 0;
+          backoffMs = 0;
+          return out;
+        } catch (err) {
+          backoffMs = backoffMs ? Math.min(backoffMs * 2, maxMs) : baseMs;
+          pausedUntil = now() + backoffMs;
+          throw err;
+        }
+      });
+      chain = run.then(
+        () => undefined,
+        () => undefined
+      );
+      return run;
+    },
+  };
+}
+
+const yahoo = createYahooGate();
 
 const TTL_MS = 60_000;
 
@@ -70,7 +137,7 @@ export async function getQuotes(symbols: string[], refresh = false): Promise<Rec
 
   if (missing.length > 0) {
     try {
-      const results = await yf.quote(missing);
+      const results = await yahoo.call(() => yf.quote(missing));
       const fetched = Date.now();
       for (const raw of Array.isArray(results) ? results : [results]) {
         const sym = (raw as { symbol?: string }).symbol;
@@ -146,7 +213,7 @@ export interface SearchResult {
 /** Ticker autocomplete + validation for the transaction form. */
 export async function searchTickers(query: string): Promise<SearchResult[]> {
   if (!query.trim()) return [];
-  const res = await yf.search(query, { quotesCount: 8, newsCount: 0 });
+  const res = await yahoo.call(() => yf.search(query, { quotesCount: 8, newsCount: 0 }));
   const quotes = Array.isArray(res.quotes) ? res.quotes : [];
   return quotes
     .filter((q) => q.symbol && q.quoteType && q.quoteType !== "NEWS")
@@ -167,6 +234,11 @@ const BAND_CONFIDENCE = 0.9;
 const BAND_Z = 1.6449;
 const BAND_TTL_MS = 10 * 60_000;
 
+// Fibonacci half-year swing: floor = 61.8% retrace, ceiling = 1.618 extension of the last 180 days.
+// shortcut: fixed window and ratios — add request params when users want other grids.
+const FIB_WINDOW_DAYS = 180;
+const FIB_MIN_SAMPLES = 20;
+
 export interface PriceBandRecord {
   symbol: string;
   currency: string | null;
@@ -182,7 +254,51 @@ export interface PriceBandRecord {
   at: number;
 }
 
+export interface FibBandRecord {
+  symbol: string;
+  currency: string | null;
+  spot: number;
+  swingHigh: number;
+  swingLow: number;
+  windowDays: number;
+  /** daily bars inside the window */
+  samples: number;
+  floor: number;
+  ceiling: number;
+  at: number;
+}
+
 const bandCache = new Map<string, PriceBandRecord>();
+const fibCache = new Map<string, FibBandRecord>();
+
+interface DailyCandle {
+  date: Date;
+  close: number;
+  high: number | null;
+  low: number | null;
+}
+
+const candlesCache = new Map<string, { candles: DailyCandle[]; at: number }>();
+
+/** One year of daily bars per symbol, cached10 min — shared by the BS band and Fibonacci swing. */
+async function getDailyCandles(symbol: string): Promise<DailyCandle[]> {
+  const now = Date.now();
+  const hit = candlesCache.get(symbol);
+  if (hit && now - hit.at < BAND_TTL_MS) return hit.candles;
+
+  const period1 = new Date(now - 365 * 24 * 60 * 60 * 1000);
+  const chart = await yahoo.call(() => yf.chart(symbol, { period1, period2: new Date(now), interval: "1d" }));
+  const candles = (chart.quotes ?? [])
+    .map((q) => ({
+      date: new Date(q.date),
+      close: q.adjclose ?? q.close,
+      high: typeof q.high === "number" ? q.high : null,
+      low: typeof q.low === "number" ? q.low : null,
+    }))
+    .filter((c): c is DailyCandle => typeof c.close === "number" && c.close > 0);
+  candlesCache.set(symbol, { candles, at: now });
+  return candles;
+}
 
 /** Live spot + GBM (Black–Scholes) floor/ceiling over BAND_HORIZON_DAYS at BAND_CONFIDENCE. Throws on no history. */
 export async function getPriceBand(symbol: string): Promise<PriceBandRecord> {
@@ -190,11 +306,7 @@ export async function getPriceBand(symbol: string): Promise<PriceBandRecord> {
   const cached = bandCache.get(symbol);
   if (cached && now - cached.at < BAND_TTL_MS) return cached;
 
-  const period1 = new Date(now - 365 * 24 * 60 * 60 * 1000);
-  const chart = await yf.chart(symbol, { period1, period2: new Date(now), interval: "1d" });
-  const closes = (chart.quotes ?? [])
-    .map((q) => q.adjclose ?? q.close)
-    .filter((c): c is number => typeof c === "number" && c > 0);
+  const closes = (await getDailyCandles(symbol)).map((c) => c.close);
   if (closes.length < 30) throw new Error(`Not enough price history for ${symbol} (${closes.length} days).`);
 
   const sigma = annualizedVol(closes);
@@ -217,5 +329,40 @@ export async function getPriceBand(symbol: string): Promise<PriceBandRecord> {
     at: now,
   };
   bandCache.set(symbol, record);
+  return record;
+}
+
+/** Fibonacci floor/ceiling from the last FIB_WINDOW_DAYS days' swing (61.8% retrace /1.618 extension). */
+export async function getFibBand(symbol: string): Promise<FibBandRecord> {
+  const now = Date.now();
+  const cached = fibCache.get(symbol);
+  if (cached && now - cached.at < BAND_TTL_MS) return cached;
+
+  const since = new Date(now - FIB_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+  const window = (await getDailyCandles(symbol)).filter((c) => c.date >= since);
+  if (window.length < FIB_MIN_SAMPLES) {
+    throw new Error(`Not enough price history for ${symbol} in the last ${FIB_WINDOW_DAYS} days (${window.length} days).`);
+  }
+
+  const swingHigh = Math.max(...window.map((c) => c.high ?? c.close));
+  const swingLow = Math.min(...window.map((c) => c.low ?? c.close));
+  const { floor, ceiling } = fibonacciSwing(swingHigh, swingLow);
+
+  const quote = (await getQuotes([symbol]))[symbol];
+  const spot = quote?.price ?? window[window.length - 1].close;
+
+  const record: FibBandRecord = {
+    symbol,
+    currency: quote?.currency ?? null,
+    spot,
+    swingHigh,
+    swingLow,
+    windowDays: FIB_WINDOW_DAYS,
+    samples: window.length,
+    floor,
+    ceiling,
+    at: now,
+  };
+  fibCache.set(symbol, record);
   return record;
 }

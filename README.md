@@ -15,6 +15,7 @@ A local-first, lot-level portfolio tracker for a multi-currency account set. It 
 - **Customizable columns** — `Buying Cost` (original price paid for the units you still hold: buying currency on top, live THB underneath) and `Fees` (fees still embedded in open lots) sit beside `Net Qty` and `Avg Cost`. Show/hide and reorder any column via the **Columns** dialog — the layout is saved in your browser.
 - **Groups** — tag positions into your own named groups (assign from the Edit dialog or the transaction form), filter by group, rename a group everywhere at once via **Groups**, and chart allocation by group.
 - **Black–Scholes ceiling/floor** — the Edit dialog's *Suggest* button fills Target Buy / Target Sell from a 30-day, 90% geometric-Brownian-motion band computed from 1 year of daily volatility.
+- **Fibonacci half-year targets** — a second *Suggest* button uses the last 180 days' swing: floor = 61.8% retracement (buy zone), ceiling = 1.618 extension (6-month upside target).
 - **Sell from specific lots** — the Sell modal has a lot allocation picker with **FIFO / LIFO / Lowest Cost / Highest Gain** helpers, per-lot projected realized P&L, and validation that allocations never exceed what a lot still holds.
 - **Multi-currency** — a persistent USD/THB/EUR/GBP/JPY/SGD… switcher revalues totals, cost bases and P&L using live Yahoo FX pairs (`USDTHB=X`), with USD triangulation when a direct pair is missing.
 - **Decision support** — KPI cards (value, cost basis, unrealized, realized, today's P&L), allocation donut by asset/account/broker/currency, top gainers/losers, and `±5%` target-price highlights.
@@ -103,6 +104,7 @@ Run it with `npm test` (13 tests, including FX triangulation, allocation validat
 | `GET /api/market/search?q=` | Ticker autocomplete / validation |
 | `GET /api/market/quotes?symbols=` | Batched spot quotes (60s cache) |
 | `GET /api/market/band?symbol=` | Black–Scholes floor/ceiling band (30d, 90%, 1-year volatility) |
+| `GET /api/market/fib?symbol=` | Fibonacci floor/ceiling from the last 180-day swing (61.8% retrace / 1.618 extension) |
 | `GET /api/export` · `POST /api/import` | CSV backup and bulk onboarding |
 
 ## Structure
@@ -125,7 +127,8 @@ prisma/seed.ts          sample portfolio (2-lot GOOG, THB blue chip, BTC, archiv
 ### Caveats of the newer features
 
 - **The Black–Scholes suggestion band is fixed** — 30-day horizon, 90% confidence, risk-free rate `r = 0`, volatility from 1 year of daily closes (252-day annualization), constants in [`lib/market.ts`](lib/market.ts) + [`lib/portfolio-math.ts`](lib/portfolio-math.ts). It is a decision aid, not a price forecast; the `Suggest` button only fills the target inputs — nothing is saved until you press **Save**.
-- **Yahoo rate limits (HTTP 429)** — heavy use can make Yahoo answer `429`; the Suggest button then shows an error and `GET /api/market/band` returns `502`. Wait a minute and retry — band results are cached 10 minutes per symbol, and quotes/FX already fall back to their 60s cache.
+- **The Fibonacci suggestion is fixed too** — 180-day swing, floor = 61.8% retracement, ceiling = 1.618 extension (ratios in [`lib/portfolio-math.ts`](lib/portfolio-math.ts)). A swing whose low is near the high gives a very narrow band; treat it as one reference among others.
+- **Yahoo rate limits (HTTP 429)** — every Yahoo request goes through one gate in [`lib/market.ts`](lib/market.ts): calls are spaced ≥1s apart and never run in parallel. If Yahoo answers `429` (or the request fails), the gate backs off — 60s, doubling to a 10-minute cap, reset by the next success — and refuses further calls until it expires, so the app stops hammering instead of retrying every poll. During the cooldown the dashboard keeps serving its last quotes (`stale` flag, yellow marker), while `GET /api/market/band` / `fib` answer `502` with *"Yahoo is rate-limiting requests — try again in Ns"*. Band results are also cached 10 minutes per symbol, quotes/FX 60s.
 - **`Grouped: Ticker only` rows mix currencies** — Buying Cost / Fees / Avg Cost native figures are summed across brokers even when positions used different buying currencies (the cost-basis columns behaved this way before). Use the default `Ticker + Broker + Account` grouping when you need exact per-currency figures.
 
 ### Existing limitations

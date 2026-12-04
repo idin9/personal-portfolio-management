@@ -88,6 +88,28 @@ export function annualizedVol(closes: number[]): number | null {
   return Math.sqrt(variance) * Math.sqrt(252);
 }
 
+export interface FibSwing {
+  swingHigh: number;
+  swingLow: number;
+  floor: number;
+  ceiling: number;
+}
+
+/**
+ * Fibonacci levels of a price swing: floor = 61.8% retracement (H − 0.618×range),
+ * ceiling = 1.618 extension (L + 1.618×range ≡ H + 0.618×range).
+ * shortcut: fixed 0.618/1.618 grid — add ratios as params when users want other levels.
+ */
+export function fibonacciSwing(swingHigh: number, swingLow: number): FibSwing {
+  const range = swingHigh - swingLow;
+  return {
+    swingHigh,
+    swingLow,
+    floor: swingHigh - 0.618 * range,
+    ceiling: swingLow + 1.618 * range,
+  };
+}
+
 /**
  * Black–Scholes / geometric-Brownian-motion price band over `horizonDays` at a two-sided
  * normal quantile `z`: S·exp((r−σ²/2)T ∓ zσ√T). Floor = buy zone, ceiling = sell zone.

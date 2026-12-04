@@ -680,11 +680,11 @@ function StanceDialog({
   const [targetBuy, setTargetBuy] = useState(position?.targetBuyPrice != null ? String(position.targetBuyPrice) : "");
   const [targetSell, setTargetSell] = useState(position?.targetSellPrice != null ? String(position.targetSellPrice) : "");
   const [busy, setBusy] = useState(false);
-  const [suggesting, setSuggesting] = useState(false);
+  const [suggesting, setSuggesting] = useState<null | "bs" | "fib">(null);
 
   const suggestBand = async () => {
     if (!position) return;
-    setSuggesting(true);
+    setSuggesting("bs");
     try {
       const res = await fetch(`/api/market/band?symbol=${encodeURIComponent(position.ticker)}`);
       const data = await res.json();
@@ -697,7 +697,27 @@ function StanceDialog({
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not compute the band");
     } finally {
-      setSuggesting(false);
+      setSuggesting(null);
+    }
+  };
+
+  const suggestFib = async () => {
+    if (!position) return;
+    setSuggesting("fib");
+    try {
+      const res = await fetch(`/api/market/fib?symbol=${encodeURIComponent(position.ticker)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error ?? "Failed to compute Fibonacci levels.");
+      setTargetBuy(String(round2(data.floor)));
+      setTargetSell(String(round2(data.ceiling)));
+      const cur = data.currency ?? position.buyingCurrency;
+      toast.success(`Fibonacci ${data.windowDays}-day swing`, {
+        description: `Floor ${fmtMoney(data.floor, cur)} (61.8% retrace) · Ceiling ${fmtMoney(data.ceiling, cur)} (1.618 ext) · swing ${fmtMoney(data.swingLow, cur)}–${fmtMoney(data.swingHigh, cur)}`,
+      });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not compute Fibonacci levels");
+    } finally {
+      setSuggesting(null);
     }
   };
 
@@ -756,16 +776,28 @@ function StanceDialog({
               <Input id="dlg-ts" type="number" step="any" value={targetSell} onChange={(e) => setTargetSell(e.target.value)} placeholder="optional" />
             </div>
           </div>
-          <Button
-            variant="outline"
-            className="w-full"
-            disabled={suggesting}
-            onClick={suggestBand}
-            title="GBM band from the Black–Scholes model: 30 days, 90% confidence, volatility from 1 year of daily prices. Fills floor → Target Buy, ceiling → Target Sell."
-          >
-            {suggesting && <Loader2 className="mr-1.5 size-4 animate-spin" />}
-            Suggest Floor / Ceiling (Black–Scholes)
-          </Button>
+          <div className="grid gap-2">
+            <Button
+              variant="outline"
+              className="w-full"
+              disabled={suggesting !== null}
+              onClick={suggestBand}
+              title="GBM band from the Black–Scholes model: 30 days, 90% confidence, volatility from 1 year of daily prices. Fills floor → Target Buy, ceiling → Target Sell."
+            >
+              {suggesting === "bs" && <Loader2 className="mr-1.5 size-4 animate-spin" />}
+              Suggest Floor / Ceiling (Black–Scholes)
+            </Button>
+            <Button
+              variant="outline"
+              className="w-full"
+              disabled={suggesting !== null}
+              onClick={suggestFib}
+              title="Fibonacci levels of the last 180-day swing: floor = 61.8% retracement (buy zone), ceiling = 1.618 extension (half-year upside target). Fills floor → Target Buy, ceiling → Target Sell."
+            >
+              {suggesting === "fib" && <Loader2 className="mr-1.5 size-4 animate-spin" />}
+              Suggest Floor / Ceiling (Fibonacci · 6M)
+            </Button>
+          </div>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>

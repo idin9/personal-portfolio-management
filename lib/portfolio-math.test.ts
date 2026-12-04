@@ -5,6 +5,7 @@ import {
   assetAverageCost,
   convert,
   effectiveUnitCost,
+  fibonacciSwing,
   fxRate,
   pickLots,
   priceBand,
@@ -157,5 +158,26 @@ describe("Black–Scholes price band", () => {
     const narrow = priceBand(100, 0.4, 7, 1.6449);
     const wide = priceBand(100, 0.4, 90, 1.6449);
     expect(wide.ceiling - wide.floor).toBeGreaterThan(narrow.ceiling - narrow.floor);
+  });
+});
+
+describe("Fibonacci swing levels", () => {
+  it("floor = 61.8% retracement, ceiling = 1.618 extension", () => {
+    const { floor, ceiling } = fibonacciSwing(200, 100);
+    expect(floor).toBeCloseTo(200 - 0.618 * 100, 10); // 138.2
+    expect(ceiling).toBeCloseTo(100 + 1.618 * 100, 10); // 261.8
+  });
+
+  it("brackets the swing and keeps floor below ceiling", () => {
+    const { floor, ceiling } = fibonacciSwing(150, 120);
+    expect(floor).toBeLessThan(150);
+    expect(floor).toBeGreaterThan(120);
+    expect(ceiling).toBeGreaterThan(150);
+  });
+
+  it("collapses to the same price on a flat swing", () => {
+    const { floor, ceiling } = fibonacciSwing(100, 100);
+    expect(floor).toBe(100);
+    expect(ceiling).toBe(100);
   });
 });
