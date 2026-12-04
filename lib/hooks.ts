@@ -10,6 +10,13 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
     headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
   });
   const body = await res.json().catch(() => null);
+  // Session expired (or auth just switched on) → drop everything at the login page.
+  if (res.status === 401 && typeof window !== "undefined") {
+    // Full document navigation on purpose: a client-side push would keep the now-stale caches.
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+    window.location.href = "/login";
+    throw new Error("Sign in required.");
+  }
   if (!res.ok) throw new Error(body?.error ?? `Request failed (${res.status})`);
   return body as T;
 }
@@ -31,7 +38,7 @@ export function useTransactions(archived: boolean) {
 }
 
 export function useSettings() {
-  return useQuery<{ id: string; preferredCurrency: string; refreshIntervalMs: number }>({
+  return useQuery<{ id: string; preferredCurrency: string; refreshIntervalMs: number; authEnabled?: boolean }>({
     queryKey: ["settings"],
     queryFn: () => api("/api/settings"),
   });

@@ -3,11 +3,12 @@
 import { useRef } from "react";
 import { toast } from "sonner";
 import { useTheme } from "next-themes";
-import { Download, Loader2, Moon, Plus, RefreshCw, Sun, Upload } from "lucide-react";
+import { Download, Loader2, LogOut, Moon, Plus, RefreshCw, Sun, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useApiMutation, useSettings } from "@/lib/hooks";
 import { COMMON_CURRENCIES, fmtTime } from "@/lib/format";
+import { logout } from "@/app/login/actions";
 
 export function TopBar({
   onAdd,
@@ -111,6 +112,18 @@ export function TopBar({
           <Button size="sm" className="h-7 px-2.5" onClick={onAdd}>
             <Plus className="size-3.5" /> Add Transaction
           </Button>
+
+          {settings?.authEnabled && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 w-7 p-0"
+              title="Sign out"
+              onClick={() => void logout()}
+            >
+              <LogOut className="size-3.5" />
+            </Button>
+          )}
         </div>
       </div>
     </header>

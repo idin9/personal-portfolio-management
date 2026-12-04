@@ -5,7 +5,7 @@ import { loadSettings } from "@/lib/portfolio";
 
 export async function GET() {
   const settings = await loadSettings();
-  return Response.json(settings);
+  return Response.json({ ...settings, authEnabled: !!process.env.APP_PASSWORD });
 }
 
 export async function PUT(req: NextRequest) {
