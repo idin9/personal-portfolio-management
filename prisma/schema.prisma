@@ -64,6 +64,6 @@ model SellAllocation {
 model UserSettings {
   id                String   @id @default("default")
   preferredCurrency String   @default("USD")
-  refreshIntervalMs Int      @default(60000) // 1 minute auto-refresh
+  refreshIntervalMs Int      @default(900000) // 15-minute auto-refresh (press Refresh for live data)
   updatedAt         DateTime @updatedAt
 }

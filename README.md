@@ -52,7 +52,7 @@ npm run build        # production build
 npm run start        # serve the production build
 ```
 
-The first page load fetches live quotes from Yahoo Finance; results are cached in memory for **60 seconds** and refreshed by the **Refresh** button or the auto-refresh interval (default 60s, configurable in the settings table).
+The first page load fetches live quotes from Yahoo Finance (results are cached in memory for **60 seconds**). The page then auto-refreshes every **15 minutes** by default (configurable via `refreshIntervalMs` in the settings table) — press **Refresh** whenever you want live prices right now.
 
 ## How to use it
 

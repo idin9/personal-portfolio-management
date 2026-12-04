@@ -14,7 +14,7 @@ import { usePortfolio, usePortfolioRefreshListener, useRefreshPortfolio, useSett
 
 export function Dashboard() {
   const { data: settings } = useSettings();
-  const interval = settings?.refreshIntervalMs ?? 60_000;
+  const interval = settings?.refreshIntervalMs ?? 900_000;
   const portfolio = usePortfolio(interval);
   const refresh = useRefreshPortfolio();
   usePortfolioRefreshListener();
@@ -91,7 +91,7 @@ export function Dashboard() {
       </main>
 
       <footer className="border-t py-3 text-center text-xs text-muted-foreground">
-        Prices via Yahoo Finance · cached 60s · lot-level (specific identification) accounting
+        Prices via Yahoo Finance · auto-refresh every 15 min (press Refresh for live data) · lot-level (specific identification) accounting
       </footer>
 
       {modal.open && (
